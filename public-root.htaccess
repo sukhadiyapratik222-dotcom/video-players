@@ -1,0 +1,22 @@
+# ============================================================
+# Place this file at: public_html/.htaccess
+# Routes React SPA requests to index.html while keeping
+# /api/ (PHP) and /videos/ (HLS chunks) working normally.
+# ============================================================
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteBase /
+
+    # Never rewrite API or video chunk requests
+    RewriteRule ^api/ - [L]
+    RewriteRule ^videos/ - [L]
+
+    # Serve existing files and folders directly
+    RewriteCond %{REQUEST_FILENAME} -f [OR]
+    RewriteCond %{REQUEST_FILENAME} -d
+    RewriteRule ^ - [L]
+
+    # React SPA fallback
+    RewriteRule . /index.html [L]
+</IfModule>
