@@ -45,6 +45,26 @@ export default function VideoPlayer({
       hlsRef.current = null;
     }
 
+    // Direct .mp4 fallback (for raw MP4s uploaded through /admin)
+    if (/\.mp4($|\?)/i.test(src)) {
+      setUsingNativeHls(true);
+      videoEl.src = src;
+      const onLoaded = () => {
+        setIsLoading(false);
+        videoEl.play().catch(() => {});
+      };
+      const onErr = () => {
+        setError('Could not play this MP4 video.');
+        setIsLoading(false);
+      };
+      videoEl.addEventListener('loadedmetadata', onLoaded);
+      videoEl.addEventListener('error', onErr);
+      return () => {
+        videoEl.removeEventListener('loadedmetadata', onLoaded);
+        videoEl.removeEventListener('error', onErr);
+      };
+    }
+
     if (Hls.isSupported()) {
       const hls = new Hls({
         enableWorker: true,
@@ -181,12 +201,15 @@ export default function VideoPlayer({
     }
   };
 
+  const isMp4 = /\.mp4($|\?)/i.test(resolveMediaUrl(activeVideo.hls_url));
   const activeLevelObj = levels.find((l) => l.index === currentLevel);
-  const currentQualityText = activeLevelObj
-    ? activeLevelObj.label
-    : usingNativeHls
-      ? 'Native Auto'
-      : 'Detecting...';
+  const currentQualityText = isMp4
+    ? 'MP4 Direct'
+    : activeLevelObj
+      ? activeLevelObj.label
+      : usingNativeHls
+        ? 'Native Auto'
+        : 'Detecting...';
 
   return (
     <section className="section">
@@ -198,7 +221,11 @@ export default function VideoPlayer({
         <div className="status-badges">
           <span className="status-pill accent">
             <span className="status-dot" />
-            {selectedLevel === -1 ? `Auto (${currentQualityText})` : currentQualityText}
+            {isMp4
+              ? 'MP4 Direct'
+              : selectedLevel === -1
+                ? `Auto (${currentQualityText})`
+                : currentQualityText}
           </span>
           {bandwidthMbps !== null && (
             <span className="status-pill">{bandwidthMbps.toFixed(1)} Mbps</span>

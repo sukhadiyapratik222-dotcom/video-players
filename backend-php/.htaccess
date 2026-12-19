@@ -1,13 +1,24 @@
-# Block direct browser access to config.php
-<Files "config.php">
+# Pass Authorization Bearer header through Apache/LiteSpeed to PHP
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{HTTP:Authorization} .
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+</IfModule>
+
+<IfModule mod_setenvif.c>
+    SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
+</IfModule>
+
+# Block direct browser access to config.php and auth.php
+<FilesMatch "^(config|auth)\.php$">
     Order Allow,Deny
     Deny from all
-</Files>
+</FilesMatch>
 
 # Prevent directory listing
 Options -Indexes
 
-# Short API cache disabled so updates appear immediately
+# Disable API response caching
 <IfModule mod_headers.c>
     Header set Cache-Control "no-store, max-age=0"
     Header set X-Content-Type-Options "nosniff"
