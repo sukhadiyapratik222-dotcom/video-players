@@ -1,0 +1,35 @@
+# ============================================================
+# Place this file at: public_html/videos/.htaccess
+# Replaces Nginx configuration on Hostinger Shared Hosting (LiteSpeed)
+# ============================================================
+
+# Correct MIME types for HLS streaming
+AddType application/vnd.apple.mpegurl .m3u8
+AddType video/mp2t .ts
+AddType image/jpeg .jpg .jpeg
+
+# Disable directory listing
+Options -Indexes
+
+# Fast caching + CORS for hls.js and CDN
+<IfModule mod_headers.c>
+    Header set Access-Control-Allow-Origin "*"
+    Header set Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+    Header set Access-Control-Allow-Headers "Range"
+    Header set Access-Control-Expose-Headers "Content-Length, Content-Range"
+
+    # Cache immutable video chunks (.ts) for 1 year
+    <FilesMatch "\.ts$">
+        Header set Cache-Control "public, max-age=31536000, immutable"
+    </FilesMatch>
+
+    # Short cache for playlists (.m3u8) so updates appear quickly
+    <FilesMatch "\.m3u8$">
+        Header set Cache-Control "public, max-age=60"
+    </FilesMatch>
+
+    # Cache thumbnails for 30 days
+    <FilesMatch "\.(jpg|jpeg|png|webp)$">
+        Header set Cache-Control "public, max-age=2592000"
+    </FilesMatch>
+</IfModule>

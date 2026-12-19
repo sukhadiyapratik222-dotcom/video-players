@@ -1,0 +1,14 @@
+# Block direct browser access to config.php
+<Files "config.php">
+    Order Allow,Deny
+    Deny from all
+</Files>
+
+# Prevent directory listing
+Options -Indexes
+
+# Short API cache disabled so updates appear immediately
+<IfModule mod_headers.c>
+    Header set Cache-Control "no-store, max-age=0"
+    Header set X-Content-Type-Options "nosniff"
+</IfModule>
