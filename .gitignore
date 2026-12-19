@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+frontend/node_modules/
+backend-node/node_modules/
+
+# Build output
+frontend/dist/
+
+# Environment files (keep .env.example)
+.env
+.env.local
+.env.production
+.env.*.local
+backend-node/.env
+frontend/.env.local
+frontend/.env.production
+
+# Generated HLS chunks & raw videos (upload directly to Hostinger/R2, not Git)
+hls-tools/out/
+*.mp4
+*.mkv
+*.mov
+*.avi
+*.m3u8
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
