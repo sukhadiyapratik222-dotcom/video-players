@@ -1,133 +1,81 @@
-import React, { useEffect, useState } from 'react';
-import {
-  clearAuthSession,
-  getAuthSession,
-  getDemoFolders,
-  getDemoFolderVideos,
-  getFolders,
-  getFolderVideos,
-  verifyAdminSession,
-} from './api.js';
+import React, { useCallback, useEffect, useState } from 'react';
+import { getFolders, getFolderVideos, sanitizeReturnTo } from './api.js';
+import { AuthProvider, useAuth } from './AuthContext.jsx';
 import FolderGrid from './components/FolderGrid.jsx';
 import VideoGrid from './components/VideoGrid.jsx';
 import VideoPlayer from './components/VideoPlayer.jsx';
 import LoginPage from './components/LoginPage.jsx';
+import RegisterPage from './components/RegisterPage.jsx';
 import AdminPage from './components/AdminPage.jsx';
 
 function getRoutePath() {
-  const path = window.location.pathname.replace(/\/+$/, '');
-  if (path === '/admin') return '/admin';
+  const path = window.location.pathname.replace(/\/+$/, '') || '/';
+  if (path === '/admin' || path.startsWith('/admin/')) return '/admin';
   if (path === '/login') return '/login';
+  if (path === '/register') return '/register';
   return '/';
 }
 
-export default function App() {
-  const [route, setRoute] = useState(getRoutePath);
-  const [session, setSession] = useState(() => getAuthSession());
-  const [checkingAuth, setCheckingAuth] = useState(false);
+function getReturnToFromUrl() {
+  const params = new URLSearchParams(window.location.search);
+  return sanitizeReturnTo(params.get('returnTo') || '/');
+}
+
+function AppShell({ route, navigate }) {
+  const { user, loading: authLoading, isAdmin, logout } = useAuth();
 
   const [folders, setFolders] = useState([]);
   const [selectedFolder, setSelectedFolder] = useState(null);
   const [videos, setVideos] = useState([]);
   const [activeVideo, setActiveVideo] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [demoMode, setDemoMode] = useState(false);
 
-  const navigate = (path) => {
-    if (window.location.pathname !== path) {
-      window.history.pushState({}, '', path);
-    }
-    setRoute(path);
-  };
-
+  // Redirect unauthenticated users away from protected routes
   useEffect(() => {
-    const onPopState = () => setRoute(getRoutePath());
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
-
-  // Verify 24-hour token on the server whenever opening /admin
-  useEffect(() => {
-    if (route !== '/admin') return;
-    const local = getAuthSession();
-    if (!local) {
-      setSession(null);
-      navigate('/login');
-      return;
+    if (authLoading) return;
+    const isProtected = route === '/' || route === '/admin';
+    if (isProtected && !user) {
+      const current = `${window.location.pathname}${window.location.search}`;
+      const safe = sanitizeReturnTo(current);
+      const target = safe !== '/' ? `/login?returnTo=${encodeURIComponent(safe)}` : '/login';
+      navigate(target, true);
     }
-    let active = true;
-    setCheckingAuth(true);
-    verifyAdminSession()
-      .then((verified) => {
-        if (!active) return;
-        if (verified) {
-          setSession(verified);
-        } else {
-          setSession(null);
-          navigate('/login');
-        }
-      })
-      .catch(() => {
-        if (!active) return;
-        clearAuthSession();
-        setSession(null);
-        navigate('/login');
-      })
-      .finally(() => {
-        if (active) setCheckingAuth(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [route]);
+  }, [authLoading, route, user, navigate]);
 
-  const loadFolders = async () => {
+  const loadFolders = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
       const data = await getFolders();
       setFolders(data);
-      setDemoMode(false);
     } catch (err) {
-      setError(err.message || 'Failed to connect to API.');
+      if (err.status !== 401) {
+        setError(err.message || 'Failed to load video library.');
+      }
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    if (route === '/') {
+    if (!authLoading && user && route === '/') {
       loadFolders();
     }
-  }, [route]);
-
-  const handleEnableDemo = () => {
-    setError('');
-    setDemoMode(true);
-    setSelectedFolder(null);
-    setActiveVideo(null);
-    setVideos([]);
-    setFolders(getDemoFolders());
-  };
+  }, [authLoading, user, route, loadFolders]);
 
   const handleSelectFolder = async (folder) => {
     setLoading(true);
     setError('');
     setActiveVideo(null);
-
     try {
-      if (demoMode) {
-        const data = getDemoFolderVideos(folder.id);
-        setSelectedFolder(data.folder || folder);
-        setVideos(data.videos);
-      } else {
-        const data = await getFolderVideos(folder.id);
-        setSelectedFolder(data.folder || folder);
-        setVideos(data.videos || []);
-      }
+      const data = await getFolderVideos(folder.id);
+      setSelectedFolder(data.folder || folder);
+      setVideos(data.videos || []);
     } catch (err) {
-      setError(err.message || 'Could not load folder videos.');
+      if (err.status !== 401) {
+        setError(err.message || 'Could not load folder videos.');
+      }
     } finally {
       setLoading(false);
     }
@@ -141,18 +89,21 @@ export default function App() {
     navigate('/');
   };
 
-  const handleLoginSuccess = (data) => {
-    setSession({
-      token: data.token,
-      expiresAt: data.expires_at,
-      user: data.user,
-    });
-    navigate('/admin');
+  const handleAuthSuccess = (loggedInUser) => {
+    const returnTo = getReturnToFromUrl();
+    if (returnTo.startsWith('/admin') && loggedInUser?.role !== 'admin') {
+      navigate('/');
+      return;
+    }
+    navigate(returnTo);
   };
 
-  const handleSessionExpired = () => {
-    clearAuthSession();
-    setSession(null);
+  const handleLogout = async () => {
+    await logout();
+    setFolders([]);
+    setSelectedFolder(null);
+    setVideos([]);
+    setActiveVideo(null);
     navigate('/login');
   };
 
@@ -167,7 +118,7 @@ export default function App() {
         </button>
 
         <nav className="breadcrumbs" aria-label="Breadcrumb">
-          {route === '/' && (
+          {route === '/' && user && (
             <>
               <button
                 type="button"
@@ -196,97 +147,164 @@ export default function App() {
               )}
             </>
           )}
-          {route === '/login' && <span className="crumb current">Admin Login</span>}
+          {route === '/login' && <span className="crumb current">Sign In</span>}
+          {route === '/register' && <span className="crumb current">Create Account</span>}
           {route === '/admin' && <span className="crumb current">Admin Panel</span>}
         </nav>
 
         <div className="topbar-right">
-          {demoMode ? (
-            <span className="demo-badge">Demo Preview</span>
-          ) : (
-            <span className="live-badge">HLS Adaptive</span>
+          {user && (
+            <>
+              <span className="user-pill" title={user.email}>
+                {user.name}
+              </span>
+              {isAdmin && route !== '/admin' && (
+                <button type="button" className="admin-link-btn" onClick={() => navigate('/admin')}>
+                  Admin
+                </button>
+              )}
+              <button type="button" className="admin-link-btn" onClick={handleLogout}>
+                Logout
+              </button>
+            </>
           )}
-          {route === '/' && (
-            <button
-              type="button"
-              className="admin-link-btn"
-              onClick={() => navigate(getAuthSession() ? '/admin' : '/login')}
-            >
-              Admin
+          {!user && !authLoading && route !== '/login' && (
+            <button type="button" className="admin-link-btn" onClick={() => navigate('/login')}>
+              Sign In
             </button>
           )}
         </div>
       </header>
 
       <main className="main-content">
-        {route === '/login' && (
-          <LoginPage onSuccess={handleLoginSuccess} onBackHome={handleGoHome} />
+        {authLoading && (
+          <div className="center-state">
+            <div className="spinner" />
+            <p>Checking session...</p>
+          </div>
         )}
 
-        {route === '/admin' &&
-          (checkingAuth || !session ? (
-            <div className="center-state">
-              <div className="spinner" />
-              <p>Verifying 24-hour admin session...</p>
-            </div>
-          ) : (
-            <AdminPage
-              session={session}
-              onSessionExpired={handleSessionExpired}
-              onLogout={handleSessionExpired}
-              onBackHome={handleGoHome}
-            />
-          ))}
+        {!authLoading && route === '/login' && (
+          <LoginPage
+            onSuccess={handleAuthSuccess}
+            onGoRegister={() => navigate('/register')}
+          />
+        )}
 
-        {route === '/' && loading && (
+        {!authLoading && route === '/register' && (
+          <RegisterPage
+            onSuccess={handleAuthSuccess}
+            onGoLogin={() => navigate('/login')}
+          />
+        )}
+
+        {!authLoading && route === '/admin' && user && !isAdmin && (
+          <div className="error-card">
+            <h2>Access Denied (403)</h2>
+            <p>You do not have admin permission to view this page.</p>
+            <div className="error-actions">
+              <button type="button" className="nav-btn primary" onClick={handleGoHome}>
+                Back to Videos
+              </button>
+            </div>
+          </div>
+        )}
+
+        {!authLoading && route === '/admin' && user && isAdmin && (
+          <AdminPage onBackHome={handleGoHome} />
+        )}
+
+        {!authLoading && route === '/' && user && loading && (
           <div className="center-state">
             <div className="spinner" />
             <p>Loading library...</p>
           </div>
         )}
 
-        {route === '/' && !loading && error && (
+        {!authLoading && route === '/' && user && !loading && error && (
           <div className="error-card">
-            <h2>Could not reach the backend API</h2>
+            <h2>Could not load library</h2>
             <p>{error}</p>
-            <p className="hint">
-              Make sure your PHP API (<code>public_html/api/</code>) or local Node server is
-              running and MySQL credentials in <code>config.php</code> are correct.
-            </p>
             <div className="error-actions">
               <button type="button" className="nav-btn primary" onClick={loadFolders}>
                 Retry
-              </button>
-              <button type="button" className="nav-btn" onClick={handleEnableDemo}>
-                Try Demo Preview (2 Folders × 10 Videos)
               </button>
             </div>
           </div>
         )}
 
-        {route === '/' && !loading && !error && !selectedFolder && (
+        {!authLoading && route === '/' && user && !loading && !error && !selectedFolder && (
           <FolderGrid folders={folders} onSelectFolder={handleSelectFolder} />
         )}
 
-        {route === '/' && !loading && !error && selectedFolder && !activeVideo && (
-          <VideoGrid
-            folder={selectedFolder}
-            videos={videos}
-            onSelectVideo={setActiveVideo}
-            onBack={handleGoHome}
-          />
-        )}
+        {!authLoading &&
+          route === '/' &&
+          user &&
+          !loading &&
+          !error &&
+          selectedFolder &&
+          !activeVideo && (
+            <VideoGrid
+              folder={selectedFolder}
+              videos={videos}
+              onSelectVideo={setActiveVideo}
+              onBack={handleGoHome}
+            />
+          )}
 
-        {route === '/' && !loading && !error && selectedFolder && activeVideo && (
-          <VideoPlayer
-            folder={selectedFolder}
-            videos={videos}
-            activeVideo={activeVideo}
-            onSelectVideo={setActiveVideo}
-            onBackToFolder={() => setActiveVideo(null)}
-          />
-        )}
+        {!authLoading &&
+          route === '/' &&
+          user &&
+          !loading &&
+          !error &&
+          selectedFolder &&
+          activeVideo && (
+            <VideoPlayer
+              folder={selectedFolder}
+              videos={videos}
+              activeVideo={activeVideo}
+              onSelectVideo={setActiveVideo}
+              onBackToFolder={() => setActiveVideo(null)}
+            />
+          )}
       </main>
     </div>
+  );
+}
+
+export default function App() {
+  const [route, setRoute] = useState(getRoutePath);
+
+  const navigate = useCallback((path, replace = false) => {
+    if (window.location.pathname + window.location.search !== path) {
+      if (replace) {
+        window.history.replaceState({}, '', path);
+      } else {
+        window.history.pushState({}, '', path);
+      }
+    }
+    setRoute(getRoutePath());
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => setRoute(getRoutePath());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const handleUnauthorized = useCallback(() => {
+    const current = `${window.location.pathname}${window.location.search}`;
+    const safe = sanitizeReturnTo(current);
+    const target =
+      safe !== '/' && safe !== '/login' && safe !== '/register'
+        ? `/login?returnTo=${encodeURIComponent(safe)}`
+        : '/login';
+    navigate(target, true);
+  }, [navigate]);
+
+  return (
+    <AuthProvider onUnauthorized={handleUnauthorized}>
+      <AppShell route={route} navigate={navigate} />
+    </AuthProvider>
   );
 }

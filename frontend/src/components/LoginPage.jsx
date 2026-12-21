@@ -1,66 +1,22 @@
-import React, { useEffect, useState } from 'react';
-import { checkAdminSetup, createFirstAdmin, loginAdmin } from '../api.js';
+import React, { useState } from 'react';
+import { useAuth } from '../AuthContext.jsx';
 
-export default function LoginPage({ onSuccess, onBackHome }) {
-  const [checking, setChecking] = useState(true);
-  const [needsSetup, setNeedsSetup] = useState(false);
-  const [username, setUsername] = useState('');
+export default function LoginPage({ onSuccess, onGoRegister }) {
+  const { login } = useAuth();
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [info, setInfo] = useState('');
-
-  useEffect(() => {
-    let active = true;
-    checkAdminSetup()
-      .then((res) => {
-        if (active) setNeedsSetup(Boolean(res.needs_setup));
-      })
-      .catch((err) => {
-        if (active) {
-          setError(
-            err.message ||
-              'Could not verify setup status. Make sure database/admin_auth.sql is imported in phpMyAdmin.'
-          );
-        }
-      })
-      .finally(() => {
-        if (active) setChecking(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    setInfo('');
-
-    if (needsSetup) {
-      if (password.length < 8) {
-        setError('Password must be at least 8 characters.');
-        return;
-      }
-      if (password !== confirmPassword) {
-        setError('Passwords do not match.');
-        return;
-      }
-    }
-
     setSubmitting(true);
     try {
-      if (needsSetup) {
-        await createFirstAdmin(username.trim(), password);
-        setNeedsSetup(false);
-        setConfirmPassword('');
-        setInfo('Admin account created! Signing you in...');
-      }
-      const session = await loginAdmin(username.trim(), password);
-      onSuccess(session);
+      const user = await login({ email: email.trim(), password });
+      onSuccess(user);
     } catch (err) {
-      setError(err.message || 'Authentication failed.');
+      setError(err.message || 'Invalid email or password.');
     } finally {
       setSubmitting(false);
     }
@@ -73,78 +29,47 @@ export default function LoginPage({ onSuccess, onBackHome }) {
           <span className="brand-mark large" aria-hidden="true">
             ▶
           </span>
-          <h1>{needsSetup ? 'Create Admin Account' : 'Admin Login'}</h1>
-          <p>
-            {needsSetup
-              ? 'First-time setup: create your admin login. This setup locks permanently once created.'
-              : 'Sign in to upload videos and manage folders. Sessions stay valid for 24 hours.'}
-          </p>
+          <h1>Sign In</h1>
+          <p>Sign in with your account to watch videos or manage StreamVault.</p>
         </div>
 
-        {checking ? (
-          <div className="auth-loading">
-            <div className="spinner" />
-            <span>Checking admin setup...</span>
+        <form onSubmit={handleSubmit} className="auth-form">
+          {error && <div className="alert error" role="alert">{error}</div>}
+
+          <div className="field">
+            <label htmlFor="login-email">Email</label>
+            <input
+              id="login-email"
+              type="email"
+              autoComplete="email"
+              placeholder="you@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              required
+            />
           </div>
-        ) : (
-          <form onSubmit={handleSubmit} className="auth-form">
-            {error && <div className="alert error">{error}</div>}
-            {info && <div className="alert success">{info}</div>}
 
-            <div className="field">
-              <label htmlFor="login-username">Username</label>
-              <input
-                id="login-username"
-                type="text"
-                autoComplete="username"
-                placeholder="e.g. admin"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                required
-              />
-            </div>
+          <div className="field">
+            <label htmlFor="login-password">Password</label>
+            <input
+              id="login-password"
+              type="password"
+              autoComplete="current-password"
+              placeholder="Enter password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
+          </div>
 
-            <div className="field">
-              <label htmlFor="login-password">Password</label>
-              <input
-                id="login-password"
-                type="password"
-                autoComplete={needsSetup ? 'new-password' : 'current-password'}
-                placeholder={needsSetup ? 'Minimum 8 characters' : 'Enter password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-              />
-            </div>
+          <button type="submit" className="nav-btn primary full" disabled={submitting}>
+            {submitting ? 'Signing in...' : 'Sign In'}
+          </button>
 
-            {needsSetup && (
-              <div className="field">
-                <label htmlFor="login-confirm">Confirm Password</label>
-                <input
-                  id="login-confirm"
-                  type="password"
-                  autoComplete="new-password"
-                  placeholder="Re-enter password"
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  required
-                />
-              </div>
-            )}
-
-            <button type="submit" className="nav-btn primary full" disabled={submitting}>
-              {submitting
-                ? 'Please wait...'
-                : needsSetup
-                  ? 'Create Admin & Sign In'
-                  : 'Sign In (24h Session)'}
-            </button>
-
-            <button type="button" className="link-btn" onClick={onBackHome}>
-              ← Back to Video Player
-            </button>
-          </form>
-        )}
+          <button type="button" className="link-btn" onClick={onGoRegister}>
+            Don&apos;t have an account? Create one
+          </button>
+        </form>
       </div>
     </section>
   );

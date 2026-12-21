@@ -1,33 +1,39 @@
-# video-players
+# video-players (StreamVault)
 
-Adaptive HLS video player web app built for **Hostinger Shared Hosting** (works on all plans) with optional **Node.js + Express** backend support.
+Adaptive HLS video player web app with **User & Admin Login** built for **Hostinger Shared Hosting** (PHP 8.x + MySQL + LiteSpeed `.htaccess`, no Node.js required).
 
 ## Features
-- **Folder-based video library** (e.g., Folder 1 → 10 videos, Folder 2 → 10 videos) powered by **MySQL** metadata only
-- **Adaptive Bitrate Streaming (HLS)** via **`hls.js`** — automatically increases/decreases quality (`360p` / `480p` / `720p` / `1080p`) based on internet speed
-- Manual quality selector, playback speed (`0.5×`–`2×`), live Mbps speed indicator, Prev/Next navigation, and folder playlist sidebar
-- **PHP + MySQL API** (`backend-php/`) for Hostinger Shared Hosting (no Node.js required)
-- **Optional Node.js + Express API** (`backend-node/`) for Hostinger Business/Cloud or VPS
-- **FFmpeg HLS converter script** (`hls-tools/convert-to-hls.ps1`) for Windows
-- **`.htaccess` files** replacing Nginx on LiteSpeed/Apache shared hosting
+- **User & Admin Authentication (PHP Sessions + CSRF):**
+  - HTTP-only, `SameSite=Lax`, `Secure` (on HTTPS) session cookies — **no tokens in `localStorage`**
+  - Per-session CSRF token enforced on all `POST`, `PUT`, and `DELETE` requests
+  - Role-based access (`user` vs `admin`) enforced on the server (401 / 403)
+  - Login rate limiting (5 failed attempts → 15-minute lockout by IP and email)
+  - Password hashing with `PASSWORD_ARGON2ID` (or `PASSWORD_DEFAULT` fallback)
+- **Admin Panel (`/admin`):**
+  - Dashboard counts, create / edit / delete / reorder folders and videos (published or hidden)
+  - Enter FTP-uploaded HLS paths/URLs only (no PHP file uploads)
+  - User management: list, activate/deactivate, promote/demote role, reset password
+- **Adaptive Bitrate Streaming (HLS)** via `hls.js` (`360p` / `480p` / `720p` / `1080p`)
 
-## Project Structure
-```text
-├── frontend/              # React + Vite + hls.js video player
-├── backend-php/           # PHP + MySQL REST API (Hostinger Shared Hosting)
-├── backend-node/          # Optional Node.js + Express + MySQL API
-├── database/schema.sql    # MySQL schema + sample 2 folders x 10 videos
-├── hls-tools/             # FFmpeg PowerShell script & videos/.htaccess
-├── public-root.htaccess   # React SPA routing + API/video exclusions
-└── HOSTINGER_SETUP.md     # Step-by-step Hostinger deployment guide
+## Video Protection Note (Option A)
+> **Important:** Login protects the **React app pages and PHP API metadata** (`folders.php`, `videos.php`, `video.php`, `admin_*.php`). The actual HLS video files inside `public_html/videos/` remain **publicly accessible** if someone knows the direct `.m3u8` / `.ts` URL. Do not store highly confidential videos there without moving to signed URLs or a protected video CDN later.
+
+## Local Development
+Start the PHP built-in server (requires PHP 8.x and a local MySQL DB with `database/schema.sql` + `database/auth.sql` imported and `backend-php/config.local.php` created):
+```powershell
+php -S 127.0.0.1:8000 -t backend-php
+```
+In another terminal, start the Vite dev server (proxies `/api` to `http://127.0.0.1:8000`):
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+Open `http://localhost:5173`.
+
+To create the first admin locally:
+```powershell
+php backend-php/create-admin.php
 ```
 
-## Quick Start
-1. See [HOSTINGER_SETUP.md](HOSTINGER_SETUP.md) for full Hostinger Shared Hosting deployment steps.
-2. Preview locally:
-   ```powershell
-   cd frontend
-   npm install
-   npm run dev
-   ```
-   Click **"Try Demo Preview (2 Folders × 10 Videos)"** to test adaptive HLS playback before connecting MySQL.
+For full Hostinger Shared Hosting deployment steps, see [HOSTINGER_SETUP.md](HOSTINGER_SETUP.md).

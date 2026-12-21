@@ -6,14 +6,17 @@ backend-node/node_modules/
 # Build output
 frontend/dist/
 
-# Environment files (keep .env.example)
+# Secrets & local configs (keep examples)
 .env
 .env.local
 .env.production
 .env.*.local
 backend-node/.env
+frontend/.env
 frontend/.env.local
 frontend/.env.production
+backend-php/config.local.php
+streamvault-config.php
 
 # Generated HLS chunks & raw videos (upload directly to Hostinger/R2, not Git)
 hls-tools/out/

@@ -1,14 +1,49 @@
-// API client that works seamlessly with BOTH:
-// - Hostinger Shared Hosting PHP backend (VITE_API_MODE=php, default)
-// - Optional Node.js + Express backend (VITE_API_MODE=node)
+// API client using HTTP-only PHP session cookies + in-memory CSRF token.
+// NO tokens are stored in localStorage.
 
 const API_MODE = (import.meta.env.VITE_API_MODE || 'php').toLowerCase();
 const API_BASE = (import.meta.env.VITE_API_BASE || '/api').replace(/\/+$/, '');
 const VIDEO_CDN_BASE = (import.meta.env.VITE_VIDEO_CDN_BASE || '').replace(/\/+$/, '');
 
-const TOKEN_KEY = 'sv_admin_token';
-const EXPIRES_KEY = 'sv_admin_expires_at';
-const USER_KEY = 'sv_admin_user';
+let csrfToken = '';
+let unauthorizedHandler = null;
+
+export function setCsrfToken(token) {
+  csrfToken = typeof token === 'string' ? token : '';
+}
+
+export function setUnauthorizedHandler(fn) {
+  unauthorizedHandler = typeof fn === 'function' ? fn : null;
+}
+
+function getCredentialsMode() {
+  if (/^https?:\/\//i.test(API_BASE)) {
+    try {
+      const apiOrigin = new URL(API_BASE).origin;
+      return apiOrigin === window.location.origin ? 'same-origin' : 'include';
+    } catch {
+      return 'include';
+    }
+  }
+  return 'same-origin';
+}
+
+// Allow relative returnTo paths only; reject "//", "http://", "https://", backslashes
+export function sanitizeReturnTo(raw) {
+  if (typeof raw !== 'string') return '/';
+  const value = raw.trim();
+  if (
+    value === '' ||
+    !value.startsWith('/') ||
+    value.startsWith('//') ||
+    value.includes('\\') ||
+    /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value) ||
+    /[\x00-\x1F\x7F]/.test(value)
+  ) {
+    return '/';
+  }
+  return value;
+}
 
 export function resolveMediaUrl(url) {
   if (!url) return '';
@@ -38,56 +73,22 @@ export function formatTotalDuration(seconds) {
   return `${mins} min`;
 }
 
-// ---------- Auth session helpers (24-hour token) ----------
-
-export function getAuthSession() {
-  try {
-    const token = localStorage.getItem(TOKEN_KEY);
-    const expiresAt = localStorage.getItem(EXPIRES_KEY);
-    const rawUser = localStorage.getItem(USER_KEY);
-    if (!token || !expiresAt) return null;
-    if (Date.now() >= new Date(expiresAt).getTime()) {
-      clearAuthSession();
-      return null;
-    }
-    return {
-      token,
-      expiresAt,
-      user: rawUser ? JSON.parse(rawUser) : null,
-    };
-  } catch {
-    return null;
-  }
-}
-
-export function saveAuthSession({ token, expires_at, user }) {
-  localStorage.setItem(TOKEN_KEY, token);
-  localStorage.setItem(EXPIRES_KEY, expires_at);
-  localStorage.setItem(USER_KEY, JSON.stringify(user || null));
-}
-
-export function clearAuthSession() {
-  localStorage.removeItem(TOKEN_KEY);
-  localStorage.removeItem(EXPIRES_KEY);
-  localStorage.removeItem(USER_KEY);
-}
-
-function authHeaders(extra = {}) {
-  const session = getAuthSession();
-  return {
-    Accept: 'application/json',
-    ...(session ? { Authorization: `Bearer ${session.token}` } : {}),
-    ...extra,
-  };
-}
-
 async function fetchJson(path, options = {}) {
+  const method = (options.method || 'GET').toUpperCase();
+  const isMutation = method === 'POST' || method === 'PUT' || method === 'DELETE';
+
+  const headers = {
+    Accept: 'application/json',
+    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+    ...(isMutation && csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+    ...(options.headers || {}),
+  };
+
   const res = await fetch(`${API_BASE}${path}`, {
     ...options,
-    headers: {
-      Accept: 'application/json',
-      ...(options.headers || {}),
-    },
+    method,
+    credentials: getCredentialsMode(),
+    headers,
   });
 
   let body = {};
@@ -97,18 +98,65 @@ async function fetchJson(path, options = {}) {
     body = {};
   }
 
+  if (body && typeof body.csrf_token === 'string') {
+    setCsrfToken(body.csrf_token);
+  }
+
   if (!res.ok) {
     const err = new Error(body.error || `Request failed (${res.status})`);
     err.status = res.status;
-    if (res.status === 401 && path !== '/login.php') {
-      clearAuthSession();
+
+    const skipAutoRedirect =
+      path === '/login.php' ||
+      path === '/register.php' ||
+      path === '/change_password.php' ||
+      path === '/me.php';
+
+    if (res.status === 401 && !skipAutoRedirect && unauthorizedHandler) {
+      unauthorizedHandler();
     }
     throw err;
   }
+
   return body;
 }
 
-// ---------- Public library API ----------
+// ---------- Auth API ----------
+
+export async function fetchMe() {
+  const data = await fetchJson('/me.php');
+  return { user: data.user || null, csrf_token: data.csrf_token || '' };
+}
+
+export async function registerUser({ name, email, password }) {
+  if (!csrfToken) await fetchMe();
+  return fetchJson('/register.php', {
+    method: 'POST',
+    body: JSON.stringify({ name, email, password }),
+  });
+}
+
+export async function loginUser({ email, password }) {
+  if (!csrfToken) await fetchMe();
+  return fetchJson('/login.php', {
+    method: 'POST',
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+export async function logoutUser() {
+  if (!csrfToken) await fetchMe();
+  return fetchJson('/logout.php', { method: 'POST' });
+}
+
+export async function changePassword({ current_password, new_password }) {
+  return fetchJson('/change_password.php', {
+    method: 'POST',
+    body: JSON.stringify({ current_password, new_password }),
+  });
+}
+
+// ---------- Library API (requires login) ----------
 
 export async function getFolders() {
   const endpoint = API_MODE === 'node' ? '/folders' : '/folders.php';
@@ -124,184 +172,81 @@ export async function getFolderVideos(folderId) {
   return fetchJson(endpoint);
 }
 
-export async function getAllVideos() {
-  const data = await fetchJson('/videos.php');
-  return data.videos || [];
+// ---------- Admin API (admin role + CSRF required on server) ----------
+
+export async function getAdminFolders() {
+  const data = await fetchJson('/admin_folders.php');
+  return data.folders || [];
 }
 
-// ---------- Admin Auth API ----------
-
-export async function checkAdminSetup() {
-  return fetchJson('/setup-admin.php');
-}
-
-export async function createFirstAdmin(username, password) {
-  return fetchJson('/setup-admin.php', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password }),
-  });
-}
-
-export async function loginAdmin(username, password) {
-  const data = await fetchJson('/login.php', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, password }),
-  });
-  saveAuthSession(data);
-  return data;
-}
-
-export async function verifyAdminSession() {
-  const session = getAuthSession();
-  if (!session) return null;
-  const data = await fetchJson('/me.php', {
-    headers: authHeaders(),
-  });
-  saveAuthSession({
-    token: session.token,
-    expires_at: data.expires_at,
-    user: data.user,
-  });
-  return { ...data, token: session.token };
-}
-
-export async function logoutAdmin() {
-  const session = getAuthSession();
-  try {
-    if (session) {
-      await fetchJson('/logout.php', {
-        method: 'POST',
-        headers: authHeaders(),
-      });
-    }
-  } finally {
-    clearAuthSession();
-  }
-}
-
-// ---------- Admin Content API ----------
-
-export async function createAdminFolder({ name, description }) {
+export async function createAdminFolder(payload) {
   return fetchJson('/admin_folders.php', {
     method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ name, description }),
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateAdminFolder(payload) {
+  return fetchJson('/admin_folders.php', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function reorderAdminFolders(orderIds) {
+  return fetchJson('/admin_folders.php', {
+    method: 'PUT',
+    body: JSON.stringify({ action: 'reorder', order: orderIds }),
   });
 }
 
 export async function deleteAdminFolder(folderId) {
   return fetchJson(`/admin_folders.php?id=${encodeURIComponent(folderId)}`, {
     method: 'DELETE',
-    headers: authHeaders(),
   });
 }
 
-export function uploadAdminVideo(formData, onProgress) {
-  return new Promise((resolve, reject) => {
-    const session = getAuthSession();
-    if (!session) {
-      const err = new Error('Please log in again.');
-      err.status = 401;
-      return reject(err);
-    }
+export async function getAdminVideos(folderId = null) {
+  const qs = folderId ? `?folder_id=${encodeURIComponent(folderId)}` : '';
+  const data = await fetchJson(`/admin_videos.php${qs}`);
+  return data.videos || [];
+}
 
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', `${API_BASE}/admin_videos.php`, true);
-    xhr.setRequestHeader('Authorization', `Bearer ${session.token}`);
-    xhr.setRequestHeader('Accept', 'application/json');
-
-    xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable && typeof onProgress === 'function') {
-        onProgress({
-          loaded: e.loaded,
-          total: e.total,
-          percent: Math.round((e.loaded / e.total) * 100),
-        });
-      }
-    };
-
-    xhr.onload = () => {
-      let body = {};
-      try {
-        body = JSON.parse(xhr.responseText || '{}');
-      } catch {
-        body = {};
-      }
-      if (xhr.status >= 200 && xhr.status < 300) {
-        resolve(body);
-      } else {
-        const err = new Error(body.error || `Upload failed (${xhr.status})`);
-        err.status = xhr.status;
-        if (xhr.status === 401) clearAuthSession();
-        reject(err);
-      }
-    };
-
-    xhr.onerror = () => reject(new Error('Network error during upload. Please try again.'));
-    xhr.send(formData);
+export async function createAdminVideo(payload) {
+  return fetchJson('/admin_videos.php', {
+    method: 'POST',
+    body: JSON.stringify(payload),
   });
 }
 
 export async function updateAdminVideo(payload) {
   return fetchJson('/admin_videos.php', {
-    method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify({ action: 'update', ...payload }),
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function reorderAdminVideos(orderIds) {
+  return fetchJson('/admin_videos.php', {
+    method: 'PUT',
+    body: JSON.stringify({ action: 'reorder', order: orderIds }),
   });
 }
 
 export async function deleteAdminVideo(videoId) {
   return fetchJson(`/admin_videos.php?id=${encodeURIComponent(videoId)}`, {
     method: 'DELETE',
-    headers: authHeaders(),
   });
 }
 
-// Local preview fallback data (used ONLY if you click "Try Demo Preview")
-const DEMO_HLS_URL = 'https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8';
-
-export function getDemoFolders() {
-  return [
-    {
-      id: 1,
-      name: 'Folder 1 - Basics',
-      slug: 'folder-1-basics',
-      description: 'First 10 videos covering core fundamentals.',
-      thumbnail_url: '',
-      video_count: 10,
-      total_duration_seconds: 2980,
-    },
-    {
-      id: 2,
-      name: 'Folder 2 - Advanced',
-      slug: 'folder-2-advanced',
-      description: 'Next 10 videos covering advanced lessons.',
-      thumbnail_url: '',
-      video_count: 10,
-      total_duration_seconds: 3585,
-    },
-  ];
+export async function getAdminUsers() {
+  const data = await fetchJson('/admin_users.php');
+  return data.users || [];
 }
 
-export function getDemoFolderVideos(folderId) {
-  const folder = getDemoFolders().find((f) => f.id === Number(folderId));
-  if (!folder) return { folder: null, videos: [] };
-  const start = folder.id === 1 ? 1 : 11;
-  const videos = Array.from({ length: 10 }, (_, idx) => {
-    const num = start + idx;
-    return {
-      id: num,
-      folder_id: folder.id,
-      title: `Video ${String(num).padStart(2, '0')} - Sample Lesson ${idx + 1}`,
-      description:
-        'Demo adaptive HLS stream (Mux test stream) showing automatic quality switching based on internet speed.',
-      duration_seconds: 180 + idx * 35,
-      thumbnail_url: '',
-      hls_url: DEMO_HLS_URL,
-      sort_order: idx + 1,
-    };
+export async function updateAdminUser(payload) {
+  return fetchJson('/admin_users.php', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
   });
-  return { folder, videos };
 }

@@ -1,13 +1,8 @@
 <?php
-// POST /api/logout.php -> Revokes current Bearer token immediately
+// POST /api/logout.php -> Fully destroy session & clear cookie
 require_once __DIR__ . '/auth.php';
 api_method(['POST']);
+require_csrf();
 
-$token = get_bearer_token();
-if ($token) {
-    $pdo = admin_db();
-    $stmt = $pdo->prepare("DELETE FROM admin_tokens WHERE token_hash = :hash");
-    $stmt->execute([':hash' => hash('sha256', $token)]);
-}
-
+destroy_session_data();
 api_json(['logged_out' => true]);

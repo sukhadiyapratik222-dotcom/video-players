@@ -1,24 +1,18 @@
-# Pass Authorization Bearer header through Apache/LiteSpeed to PHP
-<IfModule mod_rewrite.c>
-    RewriteEngine On
-    RewriteCond %{HTTP:Authorization} .
-    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
-</IfModule>
-
-<IfModule mod_setenvif.c>
-    SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1
-</IfModule>
-
-# Block direct browser access to config.php and auth.php
-<FilesMatch "^(config|auth)\.php$">
-    Order Allow,Deny
-    Deny from all
+# Block direct browser access to config, auth helper, and CLI script
+<FilesMatch "^(config|config\.local|config\.example|auth|create-admin)\.php$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order Allow,Deny
+        Deny from all
+    </IfModule>
 </FilesMatch>
 
 # Prevent directory listing
 Options -Indexes
 
-# Disable API response caching
+# Disable API response caching & harden MIME sniffing
 <IfModule mod_headers.c>
     Header set Cache-Control "no-store, max-age=0"
     Header set X-Content-Type-Options "nosniff"

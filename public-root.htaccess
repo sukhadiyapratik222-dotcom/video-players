@@ -1,16 +1,23 @@
 # ============================================================
 # Place this file at: public_html/.htaccess
-# Routes React SPA requests to index.html while keeping
-# /api/ (PHP) and /videos/ (HLS chunks) working normally.
+# Routes React SPA requests (including /login, /register,
+# /admin, /admin/...) to index.html while keeping /api/ (PHP)
+# and /videos/ (HLS chunks) working normally.
 # ============================================================
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
     RewriteBase /
 
+    # Block dotfiles (except .well-known for SSL verification)
+    RewriteRule (^|/)\.(?!well-known/) - [F,L]
+
     # Never rewrite API or video chunk requests
     RewriteRule ^api/ - [L]
     RewriteRule ^videos/ - [L]
+
+    # Always let /admin and /admin/... client routes open the React SPA
+    RewriteRule ^admin(/.*)?$ /index.html [L]
 
     # Serve existing files and folders directly
     RewriteCond %{REQUEST_FILENAME} -f [OR]
